@@ -1,0 +1,30 @@
+# بيمسح إصدارات التنزيل القديمة بعد ١٤ يوم من نشرها، عشان الرجوع للنسخة السابقة يبقى متاح ١٤ يوم بس.
+# آخر إصدار رسمي عمره ما بيتمسح، والنسخ التجريبية (prerelease) مش بتتمسح كمان.
+name: prune-old-releases
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+            const owner = context.repo.owner, repo = context.repo.repo;
+            const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 });
+            const stable = releases.filter((r) => !r.prerelease && !r.draft);
+            const latest = stable.sort((a, b) => new Date(b.published_at) - new Date(a.published_at))[0];
+            for (const r of releases) {
+              if (r.draft || r.prerelease) continue;
+              if (latest && r.id === latest.id) continue;
+              const age = Date.now() - new Date(r.published_at).getTime();
+              if (!(age > KEEP_MS)) continue;
+              core.info(`deleting ${r.tag_name} (published ${r.published_at})`);
+              await github.rest.repos.deleteRelease({ owner, repo, release_id: r.id });
+              try { await github.rest.git.deleteRef({ owner, repo, ref: `tags/${r.tag_name}` }); } catch (e) { core.info(`tag ${r.tag_name}: ${e.message}`); }
+            }
